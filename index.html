@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Coin Editor">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="app.webmanifest">
+<title>Coin Editor</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: max(20px, env(safe-area-inset-top)) 16px 40px; font: 17px/1.4 -apple-system, system-ui, sans-serif; background: #111318; color: #eee; }
+  main { max-width: 520px; margin: auto; }
+  h1 { font-size: 28px; margin: 8px 0; }
+  .btn { display: block; box-sizing: border-box; width: 100%; padding: 14px; margin: 12px 0; border: 0; border-radius: 12px; background: #f5c542; color: #111; font: 600 17px system-ui; text-align: center; }
+  .quiet { background: #262a33; color: #eee; }
+  label.row { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid #262a33; }
+  label.row span { flex: 1; word-break: break-all; }
+  input[type=text], input[type=search] { box-sizing: border-box; font: inherit; color: inherit; background: #1c1f27; border: 1px solid #353a46; border-radius: 10px; padding: 10px; }
+  input[type=text] { width: 45%; text-align: right; }
+  input[type=search] { width: 100%; margin-top: 8px; }
+  input.changed { border-color: #f5c542; }
+  small { color: #9aa0ad; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🪙 Coin Editor</h1>
+  <small>Open a game's save file from the Files app, change the number, save it back. Nothing leaves your phone.</small>
+  <label class="btn">Open save file<input id="file" type="file" hidden></label>
+  <p id="msg"></p>
+  <section id="editor" hidden>
+    <button class="btn quiet" id="backup">1. Keep a backup of the original</button>
+    <input type="search" id="search" placeholder="Search all numbers (try the amount you have now)">
+    <div id="list"></div>
+    <button class="btn" id="save">2. Save the edited file</button>
+    <small>Close the game first. In the share sheet choose "Save to Files", pick the same folder and tap Replace.</small>
+  </section>
+</main>
+<script type="module">
+import { open, COINISH } from './edit.js';
+const $ = id => document.getElementById(id);
+let save, name, original, changes;
+
+$('file').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  e.target.value = '';
+  $('editor').hidden = true;
+  try {
+    original = new Uint8Array(await file.arrayBuffer());
+    save = open(original);
+  } catch (err) { $('msg').textContent = err.message; return; }
+  name = file.name; changes = new Map(); $('search').value = '';
+  if (!save.fields.length) { $('msg').textContent = `No readable numbers in ${name}. The game may scramble its saves, or this is not the save file.`; return; }
+  const coins = save.fields.some(f => COINISH.test(f.name));
+  $('msg').textContent = coins ? `Coin-like numbers in ${name}:` : `Nothing in ${name} is called coins. Search for the amount you have now.`;
+  $('editor').hidden = false;
+  show();
+};
+
+$('search').oninput = show;
+
+function show() {
+  const q = $('search').value.trim().toLowerCase();
+  const coins = save.fields.some(f => COINISH.test(f.name));
+  const hits = [...save.fields.entries()].filter(([, f]) =>
+    q ? f.name.toLowerCase().includes(q) || f.value === q : !coins || COINISH.test(f.name));
+  $('list').replaceChildren(...hits.slice(0, 100).map(([i, f]) => {
+    const row = document.createElement('label'), label = document.createElement('span'), input = document.createElement('input');
+    row.className = 'row';
+    label.textContent = f.name;
+    input.type = 'text'; input.inputMode = 'decimal';
+    input.value = changes.get(i) ?? f.value;
+    input.classList.toggle('changed', changes.has(i));
+    input.oninput = () => {
+      const v = input.value.trim();
+      if (v === f.value) changes.delete(i); else changes.set(i, v);
+      input.classList.toggle('changed', changes.has(i));
+    };
+    row.append(label, input);
+    return row;
+  }));
+}
+
+async function give(data, fileName) {
+  const file = new File([data], fileName, { type: 'application/octet-stream' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); } catch (err) { if (err.name !== 'AbortError') $('msg').textContent = err.message; }
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = fileName; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+$('backup').onclick = () => give(original, name + '.backup');
+$('save').onclick = () => {
+  if (!changes.size) { $('msg').textContent = 'Change a number first.'; return; }
+  if ([...changes.values()].some(v => !/^-?\d+(\.\d+)?$/.test(v))) { $('msg').textContent = 'Use plain numbers only, like 99999.'; return; }
+  give(save.save(changes), name);
+};
+
+navigator.serviceWorker?.register('sw.js');
+</script>
+</body>
+</html>
